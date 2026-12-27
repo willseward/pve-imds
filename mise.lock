@@ -49,7 +49,7 @@ backend = "go:github.com/caarlos0/svu/v3"
 specifiers = ["latest"]
 
 [[tools."go:github.com/goreleaser/goreleaser/v2"]]
-version = "2.18.0-de88f382-nightly"
+version = "2.20.6"
 backend = "go:github.com/goreleaser/goreleaser/v2"
 specifiers = ["latest"]
 
