@@ -324,3 +324,9 @@ func TestParseNetworkDevice(t *testing.T) {
 		assert.Equal(t, tc.want.MTU, dev.MTU, "MTU")
 	}
 }
+
+func TestParseConfig_DescriptionWithLonePercent(t *testing.T) {
+	cfg, err := ParseConfig([]byte("#runcmd%3A date +%s 100%\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "runcmd: date +%s 100%", cfg.Description)
+}

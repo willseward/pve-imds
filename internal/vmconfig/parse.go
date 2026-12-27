@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -78,11 +77,7 @@ func ParseConfig(raw []byte) (*VMConfig, error) {
 		case "description":
 			// An explicit "description:" key overrides comment-accumulated lines.
 			// Proxmox percent-encodes the value (e.g. %3A for ':', %0A for newline).
-			if decoded, err := url.PathUnescape(val); err == nil {
-				cfg.Description = decoded
-			} else {
-				cfg.Description = val
-			}
+			cfg.Description = percentDecode(val)
 		default:
 			if m := netKeyRe.FindStringSubmatch(key); m != nil {
 				idx, _ := strconv.Atoi(m[1])
@@ -104,12 +99,7 @@ func ParseConfig(raw []byte) (*VMConfig, error) {
 	// Only use comment-accumulated description if no explicit "description:" key
 	// was present (the switch case above sets cfg.Description directly).
 	if cfg.Description == "" && len(descLines) > 0 {
-		joined := strings.Join(descLines, "\n")
-		if decoded, err := url.PathUnescape(joined); err == nil {
-			cfg.Description = decoded
-		} else {
-			cfg.Description = joined
-		}
+		cfg.Description = percentDecode(strings.Join(descLines, "\n"))
 	}
 
 	return cfg, nil
@@ -220,4 +210,22 @@ func parseNetworkDevice(val string) (NetworkDevice, error) {
 	}
 
 	return dev, nil
+}
+
+// percentDecode replaces each valid %XX sequence and keeps every other byte,
+// including a lone '%', as it is. url.PathUnescape would reject the whole text.
+func percentDecode(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
