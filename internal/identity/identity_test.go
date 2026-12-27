@@ -341,3 +341,21 @@ func TestConcurrentLookupAndPopulate(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRetryPendingPromotesWithoutFileEvent(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	r, err := New(fs, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	r.HandleLinkEvent(t.Context(), tapwatch.Event{Type: tapwatch.Created, Name: "tap100i0", Index: 7})
+	r.retryPending()
+	_, err = r.RecordByName("tap100i0", 7)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	require.NoError(t, afero.WriteFile(fs, "/etc/pve/qemu-server/100.conf",
+		[]byte("name: moved\nnet0: virtio=BC:24:11:2C:69:EC,bridge=vnet0\n"), 0o640))
+	r.retryPending()
+	rec, err := r.RecordByName("tap100i0", 7)
+	require.NoError(t, err)
+	assert.Equal(t, "moved", rec.Config.Name)
+}

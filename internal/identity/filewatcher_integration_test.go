@@ -28,6 +28,8 @@ func (s *spyResolver) ReloadConfig(vmid int) {
 	s.mu.Unlock()
 }
 
+func (s *spyResolver) retryPending() {}
+
 func (s *spyResolver) invalidateByVMID(vmid int) {
 	s.mu.Lock()
 	s.invalidatedVMIDs = append(s.invalidatedVMIDs, vmid)

@@ -16,6 +16,8 @@ import (
 const (
 	defaultConfDir     = "/etc/pve/qemu-server"
 	defaultDebounceDur = 150 * time.Millisecond
+
+	pendingRetryInterval = time.Second
 )
 
 var confFileRe = regexp.MustCompile(`^(\d+)\.conf$`)
@@ -26,6 +28,7 @@ var confFileRe = regexp.MustCompile(`^(\d+)\.conf$`)
 type resolverSink interface {
 	ReloadConfig(vmid int)
 	invalidateByVMID(vmid int)
+	retryPending()
 }
 
 // FileWatcher watches the Proxmox config directory for changes and keeps the
@@ -73,10 +76,14 @@ func newFileWatcherWithDirs(resolver resolverSink, log *slog.Logger, confDir str
 // watcher channels closed).
 func (fw *FileWatcher) Run(ctx context.Context) error {
 	defer fw.watcher.Close() //nolint:errcheck
+	retry := time.NewTicker(pendingRetryInterval)
+	defer retry.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-retry.C:
+			fw.resolver.retryPending()
 		case err, ok := <-fw.watcher.Errors:
 			if !ok {
 				return nil

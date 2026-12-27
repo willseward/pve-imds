@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"regexp"
@@ -176,6 +177,20 @@ func (r *Resolver) ReloadConfig(vmid int) {
 		r.insertLocked(vmid, netIndex, p.ifname, p.ifindex, cfg)
 	}
 	delete(r.pendingIfaces, vmid)
+}
+
+// retryPending reloads the config of every VM with an interface still waiting
+// for one. /etc/pve is a cluster filesystem, and a config moved here by another
+// node, as at the end of a live migration, raises no inotify event.
+func (r *Resolver) retryPending() {
+	r.mu.RLock()
+	vmids := slices.Collect(maps.Keys(r.pendingIfaces))
+	r.mu.RUnlock()
+	for _, vmid := range vmids {
+		if _, err := r.readConfig(vmid); err == nil {
+			r.ReloadConfig(vmid)
+		}
+	}
 }
 
 // HandleLinkEvent implements tapwatch.EventSink.
