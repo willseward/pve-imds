@@ -152,3 +152,28 @@ func TestStaticARPEndpoint_AddHeader_ARPPath(t *testing.T) {
 
 	assert.Equal(t, nicMAC, addHeaderSrcMAC(t, sarp))
 }
+
+func TestStaticARPEndpoint_NeighborsAreCapped(t *testing.T) {
+	ep1, _ := veth.NewPair(1500, veth.DefaultBacklogSize)
+	t.Cleanup(ep1.Close)
+
+	s := stack.New(stack.Options{
+		NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
+	})
+	t.Cleanup(s.Close)
+
+	const nicID = tcpip.NICID(1)
+	ep := NewStaticARPEndpoint(slog.New(slog.DiscardHandler), ethernet.New(ep1), s, nicID)
+	require.Nil(t, s.CreateNIC(nicID, ep))
+
+	mac := tcpip.LinkAddress("\x02\x00\x00\x00\x00\x01")
+	addr := func(i int) tcpip.Address { return tcpip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)}) }
+	for i := range maxNeighbors * 3 {
+		ep.learnNeighbor(header.IPv4ProtocolNumber, addr(i), mac)
+	}
+
+	got, err := s.Neighbors(nicID, header.IPv4ProtocolNumber)
+	require.Nil(t, err)
+	assert.Len(t, got, maxNeighbors)
+	assert.Equal(t, addr(maxNeighbors*3-1), ep.neighbors[maxNeighbors-1])
+}
