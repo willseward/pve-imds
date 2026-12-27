@@ -127,8 +127,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	base := r.server.NewHandler(r.resolver, r.name, r.ifindex)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /pve-imds/jwtsvid", jwtsvid.NewIssueHandler(r.signer, r.resolver, r.name, r.ifindex))
-	mux.HandleFunc("GET /.well-known/jwks.json", jwtsvid.NewJWKSHandler(r.signer.NodesDir(), log))
+	if r.signer != nil {
+		mux.HandleFunc("POST /pve-imds/jwtsvid", jwtsvid.NewIssueHandler(r.signer, r.resolver, r.name, r.ifindex))
+		mux.HandleFunc("GET /.well-known/jwks.json", jwtsvid.NewJWKSHandler(r.signer.NodesDir(), log))
+	}
 	mux.Handle("/", base)
 
 	// handlerLabel is a promhttp option that reads the matched mux pattern from

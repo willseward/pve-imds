@@ -8,6 +8,9 @@ import (
 
 // JWTSVIDConfig holds configuration for JWT-SVID issuance and JWKS serving.
 type JWTSVIDConfig struct {
+	// Enabled turns JWT-SVID issuance and JWKS serving on. When false the
+	// private key is never read. Default: true.
+	Enabled bool `mapstructure:"enabled"`
 	// PrivateKeyPath is the path to the node's PEM-encoded RSA private key.
 	// When using systemd credentials, set this to
 	// /run/credentials/pve-imds.service/pve-ssl.key.
@@ -45,6 +48,7 @@ func Default() Config {
 		LogLevel: "info",
 		Emulate:  "openstack",
 		JWTSVID: JWTSVIDConfig{
+			Enabled:        true,
 			PrivateKeyPath: "/etc/pve/local/pve-ssl.key",
 			TokenTTL:       5 * time.Minute,
 			NodesDir:       "/etc/pve/nodes",

@@ -77,6 +77,7 @@ func initConfig(cfgFile string) error {
 	def := config.Default()
 	viper.SetDefault("log_level", def.LogLevel)
 	viper.SetDefault("emulate", def.Emulate)
+	viper.SetDefault("jwtsvid.enabled", def.JWTSVID.Enabled)
 	viper.SetDefault("jwtsvid.private_key_path", def.JWTSVID.PrivateKeyPath)
 	viper.SetDefault("jwtsvid.token_ttl", def.JWTSVID.TokenTTL)
 	viper.SetDefault("jwtsvid.nodes_dir", def.JWTSVID.NodesDir)
@@ -149,6 +150,9 @@ func runServe() error {
 		fxLogger,
 		fx.Provide(func() imds.Server { return imdsServer }),
 		fx.Provide(func(cfg config.Config) (*jwtsvid.Signer, error) {
+			if !cfg.JWTSVID.Enabled {
+				return nil, nil
+			}
 			return jwtsvid.NewSigner(cfg.JWTSVID)
 		}),
 		fx.Provide(tapwatch.NewNetlinkConn),
