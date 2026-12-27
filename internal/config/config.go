@@ -25,6 +25,29 @@ type JWTSVIDConfig struct {
 	TrustDomain string `mapstructure:"trust_domain"`
 }
 
+// StepKindConfig describes how to sign tokens for one kind of certificate.
+type StepKindConfig struct {
+	// Provisioner is the name of the step-ca JWK provisioner.
+	Provisioner string `mapstructure:"provisioner"`
+	// KeyFile holds the provisioner's encrypted key (compact JWE), as found in
+	// the "encryptedKey" field of the CA's /provisioners response.
+	KeyFile string `mapstructure:"key_file"`
+	// PasswordFile holds the key's password. A relative path is resolved
+	// against $CREDENTIALS_DIRECTORY (systemd LoadCredential).
+	PasswordFile string `mapstructure:"password_file"`
+}
+
+// StepTokenConfig configures the step-ca one-time token endpoint. It is
+// disabled when no kinds are configured.
+type StepTokenConfig struct {
+	// CAURL is the base URL of the step-ca server, e.g. "https://ca.example.com".
+	CAURL string `mapstructure:"ca_url"`
+	// RootCA is the path to the CA's PEM root certificate.
+	RootCA string `mapstructure:"root_ca"`
+	// Kinds maps a certificate kind (as requested by the guest) to its signer.
+	Kinds map[string]StepKindConfig `mapstructure:"kinds"`
+}
+
 // Config holds all pve-imds configuration.
 type Config struct {
 	// LogLevel is the minimum log level to emit (debug, info, warn, error).
@@ -39,6 +62,8 @@ type Config struct {
 	MetricsAddr string `mapstructure:"metrics_addr"`
 	// JWTSVID holds configuration for JWT-SVID issuance and JWKS serving.
 	JWTSVID JWTSVIDConfig `mapstructure:"jwtsvid"`
+	// StepToken holds configuration for step-ca token issuance.
+	StepToken StepTokenConfig `mapstructure:"step_token"`
 }
 
 // Default returns a Config with sensible defaults.

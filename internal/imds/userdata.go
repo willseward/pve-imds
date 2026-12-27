@@ -1,10 +1,16 @@
 package imds
 
-import "strings"
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
 
 const userDataOpenTag = "<!--#user-data"
 const networkConfigOpenTag = "<!--#network-config"
 const blockPrefix = "<!--#"
+const stepCertsOpenTag = "<!--#step-certs"
 const userDataCloseTag = "-->"
 
 // findBlockEnd finds the position of the closing --> for the current block.
@@ -94,4 +100,31 @@ func ParseUserData(description string) (string, bool) {
 	}
 
 	return userData, true
+}
+
+// ParseStepCerts extracts the certificate names a VM may request from its
+// description. The block holds a JSON object mapping a certificate kind to its
+// names, the first of which is the subject:
+//
+//	<!--#step-certs
+//	{"node-exporter": ["web-1.example.com"]}
+//	-->
+//
+// Unlike the other blocks, this one grants identities, so anything ambiguous is
+// an error: no block, more than one block, or content that is not exactly one
+// JSON object.
+func ParseStepCerts(description string) (map[string][]string, error) {
+	if strings.Count(description, stepCertsOpenTag) != 1 {
+		return nil, errors.New("description must contain exactly one step-certs block")
+	}
+	_, after, _ := strings.Cut(description, stepCertsOpenTag)
+	end := findBlockEnd(after)
+	if end < 0 {
+		return nil, errors.New("step-certs block is not closed")
+	}
+	var certs map[string][]string
+	if err := json.Unmarshal([]byte(strings.TrimSpace(after[:end])), &certs); err != nil {
+		return nil, fmt.Errorf("step-certs block: %w", err)
+	}
+	return certs, nil
 }

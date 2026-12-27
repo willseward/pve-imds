@@ -23,6 +23,7 @@ import (
 	"github.com/wyattanderson/pve-imds/internal/imds/ec2"
 	"github.com/wyattanderson/pve-imds/internal/imds/jwtsvid"
 	"github.com/wyattanderson/pve-imds/internal/imds/openstack"
+	"github.com/wyattanderson/pve-imds/internal/imds/steptoken"
 	"github.com/wyattanderson/pve-imds/internal/logging"
 	"github.com/wyattanderson/pve-imds/internal/manager"
 	"github.com/wyattanderson/pve-imds/internal/tapwatch"
@@ -154,6 +155,9 @@ func runServe() error {
 				return nil, nil
 			}
 			return jwtsvid.NewSigner(cfg.JWTSVID)
+		}),
+		fx.Provide(func(cfg config.Config) (*steptoken.Issuer, error) {
+			return steptoken.New(cfg.StepToken)
 		}),
 		fx.Provide(tapwatch.NewNetlinkConn),
 		fx.Provide(tapwatch.New),

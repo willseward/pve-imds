@@ -23,6 +23,7 @@ import (
 	"github.com/wyattanderson/pve-imds/internal/identity"
 	"github.com/wyattanderson/pve-imds/internal/imds"
 	"github.com/wyattanderson/pve-imds/internal/imds/jwtsvid"
+	"github.com/wyattanderson/pve-imds/internal/imds/steptoken"
 	"github.com/wyattanderson/pve-imds/internal/manager"
 	"github.com/wyattanderson/pve-imds/internal/xdp"
 )
@@ -55,22 +56,23 @@ type Runtime struct {
 	log      *slog.Logger
 	resolver *identity.Resolver
 	server   imds.Server
-	signer   *jwtsvid.Signer
-	ifindex  int32  // primary identifier
-	name     string // for logging/debugging only
+	signer   *jwtsvid.Signer   // nil when JWT-SVID is disabled
+	issuer   *steptoken.Issuer // nil when no step token kinds are configured
+	ifindex  int32             // primary identifier
+	name     string            // for logging/debugging only
 }
 
 // New constructs a Runtime for the given tap interface.
-func New(log *slog.Logger, resolver *identity.Resolver, server imds.Server, signer *jwtsvid.Signer, ifindex int32, name string) *Runtime {
-	return &Runtime{log: log, resolver: resolver, server: server, signer: signer, ifindex: ifindex, name: name}
+func New(log *slog.Logger, resolver *identity.Resolver, server imds.Server, signer *jwtsvid.Signer, issuer *steptoken.Issuer, ifindex int32, name string) *Runtime {
+	return &Runtime{log: log, resolver: resolver, server: server, signer: signer, issuer: issuer, ifindex: ifindex, name: name}
 }
 
 // NewFactory returns a manager.RuntimeFactory that constructs a Runtime for
 // each tap interface, sharing the provided logger, identity resolver, IMDS
-// server, and JWT-SVID signer.
-func NewFactory(log *slog.Logger, resolver *identity.Resolver, server imds.Server, signer *jwtsvid.Signer) manager.RuntimeFactory {
+// server, JWT-SVID signer, and step token issuer.
+func NewFactory(log *slog.Logger, resolver *identity.Resolver, server imds.Server, signer *jwtsvid.Signer, issuer *steptoken.Issuer) manager.RuntimeFactory {
 	return func(ifindex int32, name string) manager.InterfaceRuntime {
-		return New(log, resolver, server, signer, ifindex, name)
+		return New(log, resolver, server, signer, issuer, ifindex, name)
 	}
 }
 
@@ -130,6 +132,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	if r.signer != nil {
 		mux.HandleFunc("POST /pve-imds/jwtsvid", jwtsvid.NewIssueHandler(r.signer, r.resolver, r.name, r.ifindex))
 		mux.HandleFunc("GET /.well-known/jwks.json", jwtsvid.NewJWKSHandler(r.signer.NodesDir(), log))
+	}
+	if r.issuer != nil {
+		mux.HandleFunc(steptoken.Pattern, steptoken.NewHandler(r.issuer, r.resolver, log, r.name, r.ifindex))
 	}
 	mux.Handle("/", base)
 
