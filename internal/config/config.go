@@ -48,8 +48,8 @@ func Default() Config {
 		LogLevel: "info",
 		Emulate:  "openstack",
 		JWTSVID: JWTSVIDConfig{
-			Enabled:        true,
-			PrivateKeyPath: "/etc/pve/local/pve-ssl.key",
+			Enabled:        false,
+			PrivateKeyPath: "/run/credentials/pve-imds.service/pve-ssl.key",
 			TokenTTL:       5 * time.Minute,
 			NodesDir:       "/etc/pve/nodes",
 			TrustDomain:    hostname,

@@ -88,6 +88,16 @@ For me, these capabilites alone were valuable enough to develop `pve-imds`. Howe
 
 VMs can use `pve-imds` to issue a short-lived [JWT-SVID](https://spiffe.io/docs/latest/spiffe-specs/jwt-svid/) token. You can use these tokens to authenticate to a service like [Vault](https://developer.hashicorp.com/vault/docs/auth/jwt).
 
+JWT-SVID signing is off by default because it uses the node's TLS private key,
+which only root can read. To turn it on, have systemd pass the key to the service
+with `systemctl edit pve-imds`, then restart it:
+
+```ini
+[Service]
+LoadCredential=pve-ssl.key:/etc/pve/local/pve-ssl.key
+Environment=PVE_IMDS_JWTSVID_ENABLED=true
+```
+
 ```
 # From inside the VM:
 # as root: the source port must be below 1024
