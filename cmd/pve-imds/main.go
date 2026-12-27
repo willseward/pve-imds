@@ -3,10 +3,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -24,6 +27,8 @@ import (
 	"github.com/wyattanderson/pve-imds/internal/manager"
 	"github.com/wyattanderson/pve-imds/internal/tapwatch"
 )
+
+const defaultConfigFile = "/etc/pve-imds/config.yaml"
 
 // version is set at build time via -ldflags "-X main.version=<ver>".
 var version = "dev"
@@ -50,7 +55,7 @@ func newRootCmd() *cobra.Command {
 	}
 
 	pf := root.PersistentFlags()
-	pf.StringVar(&cfgFile, "config", "", "config file (default: /etc/pve-imds/config.yaml)")
+	pf.StringVar(&cfgFile, "config", "", "config file (default: "+defaultConfigFile+")")
 	pf.Bool("fx_logging", false, "enable fx lifecycle logging")
 	pf.String("log_level", "info", "log level (debug, info, warn, error)")
 	pf.String("pprof_addr", "", "address to serve pprof endpoints (e.g. localhost:6060); disabled if unset")
@@ -66,6 +71,7 @@ func newRootCmd() *cobra.Command {
 
 func initConfig(cfgFile string) error {
 	viper.SetEnvPrefix("PVE_IMDS")
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 
 	def := config.Default()
@@ -77,7 +83,11 @@ func initConfig(cfgFile string) error {
 	viper.SetDefault("jwtsvid.trust_domain", def.JWTSVID.TrustDomain)
 
 	if cfgFile == "" {
-		return nil
+		// The default file is optional; one named with --config is not.
+		if _, err := os.Stat(defaultConfigFile); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		cfgFile = defaultConfigFile
 	}
 
 	viper.SetConfigFile(cfgFile)
