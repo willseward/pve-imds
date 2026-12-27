@@ -164,7 +164,10 @@ func networkDataFromRecord(rec *identity.VMRecord) NetworkData {
 		mtu := nic.MTU
 		// MTU == 0 means "inherit from bridge" (Proxmox default ≈ 1500).
 		// Omit from the document so cloud-init uses the system default.
-		mtu = max(mtu, 0)
+		// Proxmox also writes 1 to mean "use the bridge MTU".
+		if mtu <= 1 {
+			mtu = 0
+		}
 
 		links = append(links, Link{
 			ID:                 linkID,
