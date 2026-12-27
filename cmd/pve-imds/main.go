@@ -174,11 +174,18 @@ func runServe() error {
 
 	sdNotifyReady()
 
-	<-app.Done()
+	sig := <-app.Wait()
 
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), app.StopTimeout())
 	defer stopCancel()
-	return app.Stop(stopCtx)
+	if err := app.Stop(stopCtx); err != nil {
+		return err
+	}
+	if sig.ExitCode != 0 {
+		// A component asked for shutdown; fail so that systemd restarts us.
+		return fmt.Errorf("exiting after internal failure (code %d)", sig.ExitCode)
+	}
+	return nil
 }
 
 // sdNotifyReady sends READY=1 to the systemd notification socket, if present.

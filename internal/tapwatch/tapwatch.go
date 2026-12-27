@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"regexp"
+	"syscall"
 
 	"github.com/mdlayher/netlink"
 	"github.com/prometheus/client_golang/prometheus"
@@ -163,7 +165,16 @@ func (w *Watcher) Run(ctx context.Context, sink EventSink) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if !errors.Is(err, syscall.ENOBUFS) {
+				return err
+			}
+			// The socket overflowed and dropped messages: compare with the
+			// interfaces that exist now.
+			w.log.WarnContext(ctx, "netlink overflow, rescanning interfaces")
+			if err := w.resync(ctx, sink); err != nil {
+				return err
+			}
+			continue
 		}
 		for _, msg := range msgs {
 			if ev, ok := w.process(msg); ok {
@@ -177,6 +188,27 @@ func (w *Watcher) Run(ctx context.Context, sink EventSink) error {
 			}
 		}
 	}
+}
+
+// resync emits Deleted for tap interfaces that are gone and Created for new
+// ones.
+func (w *Watcher) resync(ctx context.Context, sink EventSink) error {
+	ifaces, err := w.lister()
+	if err != nil {
+		return err
+	}
+	present := make(map[ifKey]bool, len(ifaces))
+	for _, iface := range ifaces {
+		present[ifKey{name: iface.Name, index: int32(iface.Index)}] = true
+	}
+	for key := range w.seen {
+		if !present[key] {
+			delete(w.seen, key)
+			sink.HandleLinkEvent(ctx, Event{Type: Deleted, Name: key.name, Index: key.index})
+			tapEventsTotal.WithLabelValues("deleted").Inc()
+		}
+	}
+	return w.Scan(ctx, sink)
 }
 
 // NewNetlinkConn opens a NETLINK_ROUTE socket subscribed to RTNLGRP_LINK.
@@ -202,6 +234,7 @@ type RegisterParams struct {
 	Watcher *Watcher
 	Sinks   []EventSink `group:"event_sinks"`
 	Log     *slog.Logger
+	Stop    fx.Shutdowner
 }
 
 // Register is an fx.Invoke target that wires the Watcher into the fx lifecycle.
@@ -219,6 +252,8 @@ func Register(p RegisterParams) {
 			go func() {
 				if err := p.Watcher.Run(ctx, sink); err != nil {
 					p.Log.Error("tap watcher exited", "err", err)
+					// Without it no new VM is served, so restart the daemon.
+					_ = p.Stop.Shutdown(fx.ExitCode(1))
 				}
 			}()
 			return nil

@@ -188,3 +188,21 @@ func TestScanListerError(t *testing.T) {
 	assert.ErrorIs(t, w.Scan(context.Background(), sink), assert.AnError)
 	assert.Empty(t, sink.events)
 }
+
+type recordingSink struct{ events []Event }
+
+func (s *recordingSink) HandleLinkEvent(_ context.Context, ev Event) { s.events = append(s.events, ev) }
+
+func TestResync(t *testing.T) {
+	w := New(nil, slog.New(slog.DiscardHandler))
+	w.seen[ifKey{name: "tap100i0", index: 5}] = struct{}{}
+	w.lister = func() ([]net.Interface, error) {
+		return []net.Interface{{Name: "tap101i0", Index: 6, Flags: net.FlagUp}}, nil
+	}
+	sink := &recordingSink{}
+	require.NoError(t, w.resync(t.Context(), sink))
+	assert.Equal(t, []Event{
+		{Type: Deleted, Name: "tap100i0", Index: 5},
+		{Type: Created, Name: "tap101i0", Index: 6},
+	}, sink.events)
+}
