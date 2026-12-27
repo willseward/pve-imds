@@ -10,9 +10,18 @@ import (
 	"net/http"
 	"time"
 
+	"golang.org/x/net/netutil"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/wyattanderson/pve-imds/internal/identity"
+)
+
+// Limits on what one guest can make the service hold. Each tap interface has
+// its own server.
+const (
+	maxConnections = 32
+	maxBodyBytes   = 8 << 10
+	maxHeaderBytes = 8 << 10
 )
 
 // Resolver resolves VM identity for an incoming IMDS request. The method
@@ -31,7 +40,15 @@ type Server interface {
 // Serve runs handler over listener until ctx is cancelled, then shuts down
 // gracefully with a 5-second timeout. It does not close listener.
 func Serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	server := &http.Server{Handler: handler}
+	server := &http.Server{
+		Handler:           http.MaxBytesHandler(handler, maxBodyBytes),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+	listener = netutil.LimitListener(listener, maxConnections)
 
 	g, _ := errgroup.WithContext(ctx)
 	g.Go(func() error {
