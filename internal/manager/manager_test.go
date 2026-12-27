@@ -2,10 +2,13 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 
 	"github.com/wyattanderson/pve-imds/internal/tapwatch"
 )
@@ -177,4 +180,20 @@ func TestDeleteUnknownIgnored(t *testing.T) {
 	m.HandleLinkEvent(ctx, tapwatch.Event{Type: tapwatch.Deleted, Name: "tap999i0", Index: 99})
 
 	time.Sleep(20 * time.Millisecond) // let event drain
+}
+
+type failingRuntime struct{ runs *atomic.Int32 }
+
+func (f failingRuntime) Run(context.Context) error {
+	f.runs.Add(1)
+	return errors.New("attach failed")
+}
+
+func TestFailedRuntimeIsRetried(t *testing.T) {
+	var runs atomic.Int32
+	m := New(slog.New(slog.DiscardHandler), func(int32, string) InterfaceRuntime { return failingRuntime{&runs} })
+	m.retryDelay = time.Millisecond
+	m.startIface(t.Context(), 1, "tap100i0")
+	assert.Eventually(t, func() bool { return runs.Load() >= 3 }, time.Second, time.Millisecond)
+	m.stopIface(1)
 }

@@ -5,6 +5,7 @@ package manager
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -38,6 +39,11 @@ type InterfaceRuntime interface {
 // Stored as unexported field on Manager; tests override directly (same package).
 type RuntimeFactory func(ifindex int32, name string) InterfaceRuntime
 
+const (
+	initialRetryDelay = time.Second
+	maxRetryDelay     = 30 * time.Second
+)
+
 type managedIface struct {
 	name   string
 	cancel context.CancelFunc
@@ -51,6 +57,8 @@ type Manager struct {
 	factory RuntimeFactory
 	events  chan tapwatch.Event
 	active  map[int32]*managedIface // keyed by ifindex
+
+	retryDelay time.Duration // first delay before restarting a runtime
 }
 
 // New constructs a Manager with the given runtime factory.
@@ -60,6 +68,8 @@ func New(log *slog.Logger, factory RuntimeFactory) *Manager {
 		factory: factory,
 		events:  make(chan tapwatch.Event, 64),
 		active:  make(map[int32]*managedIface),
+
+		retryDelay: initialRetryDelay,
 	}
 }
 
@@ -95,7 +105,6 @@ func (m *Manager) startIface(parentCtx context.Context, ifindex int32, name stri
 		m.log.Warn("duplicate Created event, ignoring", "ifindex", ifindex, "name", name)
 		return
 	}
-	rt := m.factory(ifindex, name)
 	ctx, cancel := context.WithCancel(parentCtx)
 	mi := &managedIface{name: name, cancel: cancel, done: make(chan struct{})}
 	m.active[ifindex] = mi
@@ -103,11 +112,28 @@ func (m *Manager) startIface(parentCtx context.Context, ifindex int32, name stri
 	startedTotal.Inc()
 	go func() {
 		defer close(mi.done)
-		if err := rt.Run(ctx); err != nil && ctx.Err() == nil {
-			m.log.Error("runtime exited with error", "ifindex", ifindex, "name", name, "err", err)
-		}
+		m.supervise(ctx, ifindex, name)
 	}()
 	m.log.Info("started interface runtime", "ifindex", ifindex, "name", name)
+}
+
+// supervise runs the interface's runtime until ctx is cancelled, restarting it
+// with a growing delay if it stops by itself.
+func (m *Manager) supervise(ctx context.Context, ifindex int32, name string) {
+	delay := m.retryDelay
+	for {
+		err := m.factory(ifindex, name).Run(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		m.log.Error("runtime exited, retrying", "ifindex", ifindex, "name", name, "delay", delay, "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, maxRetryDelay)
+	}
 }
 
 func (m *Manager) stopIface(ifindex int32) {
