@@ -10,13 +10,18 @@ import (
 
 // NewIssueHandler returns an http.HandlerFunc that serves POST /pve-imds/jwtsvid.
 //
-// The request must be an application/x-www-form-urlencoded POST with a
+// The request must pass [imds.CheckPrivileged] and be an application/x-www-form-urlencoded POST with a
 // non-empty "audience" field. On success the response body is the raw
 // compact-serialized JWT token with Content-Type text/plain.
 func NewIssueHandler(signer *Signer, resolver imds.Resolver, name string, ifindex int32) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		if err := imds.CheckPrivileged(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 

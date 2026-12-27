@@ -71,6 +71,8 @@ func postForm(t *testing.T, handler http.Handler, form url.Values) *http.Respons
 		strings.NewReader(form.Encode()),
 	)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Metadata", "true")
+	req.RemoteAddr = "10.0.0.5:900"
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	return w.Result()
@@ -133,4 +135,15 @@ func TestIssueHandlerResolverError(t *testing.T) {
 
 	resp := postForm(t, handler, url.Values{"audience": {"https://example.com"}})
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+}
+
+func TestIssueHandlerRefusesUnprivilegedCaller(t *testing.T) {
+	s, _ := testHandlerSigner(t)
+	handler := NewIssueHandler(s, &fakeResolver{rec: testRecord()}, "tap100i0", 3)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/pve-imds/jwtsvid",
+		strings.NewReader("audience=x"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 }

@@ -90,7 +90,9 @@ VMs can use `pve-imds` to issue a short-lived [JWT-SVID](https://spiffe.io/docs/
 
 ```
 # From inside the VM:
-curl -s -X POST http://169.254.169.254/pve-imds/jwtsvid \
+# as root: the source port must be below 1024
+curl -s --local-port 1-1023 -X POST http://169.254.169.254/pve-imds/jwtsvid \
+  -H "Metadata: true" \
   -d "audience=https://vault.example.com"
 # eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLiIsInR5cCI6IkpXVCJ9...
 ```
