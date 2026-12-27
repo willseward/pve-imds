@@ -102,18 +102,24 @@ func ParseUserData(description string) (string, bool) {
 	return userData, true
 }
 
-// ParseStepCerts extracts the certificate names a VM may request from its
-// description. The block holds a JSON object mapping a certificate kind to its
-// names, the first of which is the subject:
+// StepCert is one certificate a VM may request.
+type StepCert struct {
+	// Provisioner is the step-ca provisioner that signs it.
+	Provisioner string `json:"provisioner"`
+	// Names are its names; the first is the subject.
+	Names []string `json:"names"`
+	// Key is the key type the guest should generate, such as "rsa-3072". The
+	// guest chooses its default when it is empty.
+	Key string `json:"key,omitempty"`
+}
+
+// ParseStepCerts extracts the certificates a VM may request from the one
+// step-certs block in its description, keyed by certificate name:
 //
 //	<!--#step-certs
-//	{"node-exporter": ["web-1.example.com"]}
+//	{"web": {"provisioner": "server-identity", "names": ["web.example.com"]}}
 //	-->
-//
-// Unlike the other blocks, this one grants identities, so anything ambiguous is
-// an error: no block, more than one block, or content that is not exactly one
-// JSON object.
-func ParseStepCerts(description string) (map[string][]string, error) {
+func ParseStepCerts(description string) (map[string]StepCert, error) {
 	if strings.Count(description, stepCertsOpenTag) != 1 {
 		return nil, errors.New("description must contain exactly one step-certs block")
 	}
@@ -122,7 +128,7 @@ func ParseStepCerts(description string) (map[string][]string, error) {
 	if end < 0 {
 		return nil, errors.New("step-certs block is not closed")
 	}
-	var certs map[string][]string
+	var certs map[string]StepCert
 	if err := json.Unmarshal([]byte(strings.TrimSpace(after[:end])), &certs); err != nil {
 		return nil, fmt.Errorf("step-certs block: %w", err)
 	}

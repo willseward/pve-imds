@@ -1,7 +1,7 @@
 // Package steptoken issues step-ca one-time enrollment tokens to VMs.
 //
-// A guest asks for a certificate kind; the names in the token come only from
-// the VM's Proxmox configuration, never from the request.
+// A guest asks for a certificate by name; its provisioner and names come only
+// from the VM's Proxmox configuration, never from the request.
 package steptoken
 
 import (
@@ -35,26 +35,21 @@ const maxNames = 16
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,252}[A-Za-z0-9])?$`)
 
-// ErrUnknownKind is returned for a kind that has no configured provisioner.
-var ErrUnknownKind = errors.New("steptoken: unknown certificate kind")
-
-type kindSigner struct {
-	provisioner string
-	signer      jose.Signer
-}
+// ErrUnknownProvisioner is returned for a provisioner that is not configured.
+var ErrUnknownProvisioner = errors.New("steptoken: unknown provisioner")
 
 // Issuer signs step-ca tokens. It is safe for concurrent use.
 type Issuer struct {
 	audience    string
 	fingerprint string
-	kinds       map[string]kindSigner
+	signers     map[string]jose.Signer // keyed by provisioner name
 }
 
 // New loads and decrypts every configured provisioner key, so that a bad key or
-// password fails at startup. It returns a nil Issuer when no kinds are
+// password fails at startup. It returns a nil Issuer when no provisioners are
 // configured.
 func New(cfg config.StepTokenConfig) (*Issuer, error) {
-	if len(cfg.Kinds) == 0 {
+	if len(cfg.Provisioners) == 0 {
 		return nil, nil
 	}
 	if !strings.HasPrefix(cfg.CAURL, "https://") {
@@ -67,17 +62,14 @@ func New(cfg config.StepTokenConfig) (*Issuer, error) {
 	is := &Issuer{
 		audience:    strings.TrimSuffix(cfg.CAURL, "/") + "/1.0/sign",
 		fingerprint: fingerprint,
-		kinds:       make(map[string]kindSigner, len(cfg.Kinds)),
+		signers:     make(map[string]jose.Signer, len(cfg.Provisioners)),
 	}
-	for kind, kc := range cfg.Kinds {
-		if kc.Provisioner == "" {
-			return nil, fmt.Errorf("steptoken: kind %q: provisioner is required", kind)
-		}
-		signer, err := loadSigner(kc)
+	for name, pc := range cfg.Provisioners {
+		signer, err := loadSigner(pc)
 		if err != nil {
-			return nil, fmt.Errorf("steptoken: kind %q: %w", kind, err)
+			return nil, fmt.Errorf("steptoken: provisioner %q: %w", name, err)
 		}
-		is.kinds[kind] = kindSigner{provisioner: kc.Provisioner, signer: signer}
+		is.signers[name] = signer
 	}
 	return is, nil
 }
@@ -98,8 +90,8 @@ func rootFingerprint(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func loadSigner(kc config.StepKindConfig) (jose.Signer, error) {
-	passwordFile := kc.PasswordFile
+func loadSigner(pc config.StepProvisionerConfig) (jose.Signer, error) {
+	passwordFile := pc.PasswordFile
 	if !filepath.IsAbs(passwordFile) {
 		passwordFile = filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), passwordFile)
 	}
@@ -107,7 +99,7 @@ func loadSigner(kc config.StepKindConfig) (jose.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("password: %w", err)
 	}
-	encrypted, err := os.ReadFile(kc.KeyFile)
+	encrypted, err := os.ReadFile(pc.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("key: %w", err)
 	}
@@ -146,12 +138,12 @@ func loadSigner(kc config.StepKindConfig) (jose.Signer, error) {
 	)
 }
 
-// Issue returns a token for kind that is valid only for names. The first name
-// is the certificate subject.
-func (is *Issuer) Issue(kind string, names []string) (string, error) {
-	ks, ok := is.kinds[kind]
+// Issue returns a token signed by provisioner that is valid only for names. The
+// first name is the certificate subject.
+func (is *Issuer) Issue(provisioner string, names []string) (string, error) {
+	signer, ok := is.signers[provisioner]
 	if !ok {
-		return "", ErrUnknownKind
+		return "", ErrUnknownProvisioner
 	}
 	if len(names) == 0 || len(names) > maxNames {
 		return "", fmt.Errorf("steptoken: need 1 to %d names, got %d", maxNames, len(names))
@@ -166,8 +158,8 @@ func (is *Issuer) Issue(kind string, names []string) (string, error) {
 		return "", err
 	}
 	now := time.Now()
-	return josejwt.Signed(ks.signer).Claims(josejwt.Claims{
-		Issuer:    ks.provisioner,
+	return josejwt.Signed(signer).Claims(josejwt.Claims{
+		Issuer:    provisioner,
 		Subject:   names[0],
 		Audience:  josejwt.Audience{is.audience},
 		IssuedAt:  josejwt.NewNumericDate(now),

@@ -57,7 +57,7 @@ type Runtime struct {
 	resolver *identity.Resolver
 	server   imds.Server
 	signer   *jwtsvid.Signer   // nil when JWT-SVID is disabled
-	issuer   *steptoken.Issuer // nil when no step token kinds are configured
+	issuer   *steptoken.Issuer // nil when no step token provisioners are configured
 	ifindex  int32             // primary identifier
 	name     string            // for logging/debugging only
 }
@@ -135,6 +135,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 	if r.issuer != nil {
 		mux.HandleFunc(steptoken.Pattern, steptoken.NewHandler(r.issuer, r.resolver, log, r.name, r.ifindex))
+		mux.HandleFunc(steptoken.ListPattern, steptoken.NewListHandler(r.resolver, log, r.name, r.ifindex))
 	}
 	mux.Handle("/", base)
 

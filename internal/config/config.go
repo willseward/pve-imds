@@ -25,10 +25,8 @@ type JWTSVIDConfig struct {
 	TrustDomain string `mapstructure:"trust_domain"`
 }
 
-// StepKindConfig describes how to sign tokens for one kind of certificate.
-type StepKindConfig struct {
-	// Provisioner is the name of the step-ca JWK provisioner.
-	Provisioner string `mapstructure:"provisioner"`
+// StepProvisionerConfig holds the key of one step-ca JWK provisioner.
+type StepProvisionerConfig struct {
 	// KeyFile holds the provisioner's encrypted key (compact JWE), as found in
 	// the "encryptedKey" field of the CA's /provisioners response.
 	KeyFile string `mapstructure:"key_file"`
@@ -38,14 +36,14 @@ type StepKindConfig struct {
 }
 
 // StepTokenConfig configures the step-ca one-time token endpoint. It is
-// disabled when no kinds are configured.
+// disabled when no provisioners are configured.
 type StepTokenConfig struct {
 	// CAURL is the base URL of the step-ca server, e.g. "https://ca.example.com".
 	CAURL string `mapstructure:"ca_url"`
 	// RootCA is the path to the CA's PEM root certificate.
 	RootCA string `mapstructure:"root_ca"`
-	// Kinds maps a certificate kind (as requested by the guest) to its signer.
-	Kinds map[string]StepKindConfig `mapstructure:"kinds"`
+	// Provisioners maps each provisioner's name in step-ca to its key.
+	Provisioners map[string]StepProvisionerConfig `mapstructure:"provisioners"`
 }
 
 // Config holds all pve-imds configuration.
