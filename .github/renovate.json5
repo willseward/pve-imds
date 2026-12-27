@@ -1,0 +1,45 @@
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: [
+    'config:recommended',
+    'helpers:pinGitHubActionDigests',
+  ],
+  // This repository is a fork, which Renovate skips unless told otherwise.
+  forkProcessing: 'enabled',
+  dependencyDashboard: true,
+  labels: ['dependencies'],
+  timezone: 'America/Chicago',
+  schedule: ['before 6am on monday'],
+  prHourlyLimit: 4,
+  prConcurrentLimit: 10,
+  automerge: false,
+  // This daemon runs on hypervisors, so give a bad release time to be noticed.
+  // Security fixes are not held back.
+  minimumReleaseAge: '7 days',
+  osvVulnerabilityAlerts: true,
+  postUpdateOptions: ['gomodTidy'],
+  packageRules: [
+    {
+      description: 'Require explicit approval before creating major-update PRs',
+      matchUpdateTypes: ['major'],
+      dependencyDashboardApproval: true,
+      addLabels: ['major'],
+    },
+    {
+      description: 'Group GitHub Actions updates',
+      matchManagers: ['github-actions'],
+      groupName: 'GitHub Actions',
+    },
+    {
+      description: 'Group minor and patch Go module updates',
+      matchManagers: ['gomod'],
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'Go modules',
+    },
+    {
+      description: "gVisor's Go module comes from its generated `go` branch; update it by hand",
+      matchPackageNames: ['gvisor.dev/gvisor'],
+      enabled: false,
+    },
+  ],
+}
