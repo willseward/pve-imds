@@ -1,9 +1,11 @@
 package imds
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -11,6 +13,7 @@ const userDataOpenTag = "<!--#user-data"
 const networkConfigOpenTag = "<!--#network-config"
 const blockPrefix = "<!--#"
 const stepCertsOpenTag = "<!--#step-certs"
+const sha1Size = 20
 const diskEncryptionOpenTag = "<!--#disk-encryption"
 const userDataCloseTag = "-->"
 
@@ -161,21 +164,22 @@ type DiskEncryption struct {
 //	-->
 //
 // "root" is required. When it is true, so are a threshold and at least that
-// many Tang servers, each with a thumbprint.
+// many different Tang servers, each with a thumbprint. The block ends at the
+// first "-->", so other comments may follow it.
 func ParseDiskEncryption(description string) (*DiskEncryption, error) {
 	if strings.Count(description, diskEncryptionOpenTag) != 1 {
 		return nil, errors.New("description must contain exactly one disk-encryption block")
 	}
 	_, after, _ := strings.Cut(description, diskEncryptionOpenTag)
-	end := findBlockEnd(after)
-	if end < 0 {
+	body, _, closed := strings.Cut(after, userDataCloseTag)
+	if !closed {
 		return nil, errors.New("disk-encryption block is not closed")
 	}
 	var block struct {
 		DiskEncryption
 		Root *bool `json:"root"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(after[:end])), &block); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &block); err != nil {
 		return nil, fmt.Errorf("disk-encryption block: %w", err)
 	}
 	if block.Root == nil {
@@ -189,15 +193,21 @@ func ParseDiskEncryption(description string) (*DiskEncryption, error) {
 	if d.Threshold < 1 || len(d.Tang) < d.Threshold {
 		return nil, fmt.Errorf("disk-encryption block: threshold %d does not fit %d Tang servers", d.Threshold, len(d.Tang))
 	}
-	seen := make(map[string]bool, len(d.Tang))
+	seen := make(map[string]bool, 2*len(d.Tang))
 	for _, pin := range d.Tang {
-		if pin.URL == "" || pin.Thumbprint == "" {
-			return nil, errors.New("disk-encryption block: every Tang server needs a url and a thp")
+		u, err := url.Parse(pin.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("disk-encryption block: %q is not a Tang server URL", pin.URL)
 		}
-		if seen[pin.URL] {
+		// SHA-1 is the shortest hash that Clevis has used for these.
+		if thp, err := base64.RawURLEncoding.DecodeString(pin.Thumbprint); err != nil || len(thp) < sha1Size {
+			return nil, fmt.Errorf("disk-encryption block: %q is not a key thumbprint", pin.Thumbprint)
+		}
+		// The same key under another URL is still the same server.
+		if seen[pin.URL] || seen[pin.Thumbprint] {
 			return nil, fmt.Errorf("disk-encryption block: Tang server %s is listed twice", pin.URL)
 		}
-		seen[pin.URL] = true
+		seen[pin.URL], seen[pin.Thumbprint] = true, true
 	}
 	return &d, nil
 }

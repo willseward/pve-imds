@@ -1,6 +1,7 @@
 package diskencryption
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,9 +13,14 @@ import (
 	"github.com/wyattanderson/pve-imds/internal/vmconfig"
 )
 
+// fakeResolver knows one interface, tap101i0 with index 1, and the description
+// of its VM.
 type fakeResolver string
 
-func (f fakeResolver) RecordByName(string, int32) (*identity.VMRecord, error) {
+func (f fakeResolver) RecordByName(name string, ifindex int32) (*identity.VMRecord, error) {
+	if name != "tap101i0" || ifindex != 1 {
+		return nil, errors.New("no such interface")
+	}
 	return &identity.VMRecord{VMID: 101, Config: &vmconfig.VMConfig{Description: string(f)}}, nil
 }
 
@@ -22,7 +28,9 @@ func block(body string) string { return "<!--#disk-encryption\n" + body + "\n-->
 
 func TestHandler(t *testing.T) {
 	const (
-		on    = `{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"x"},{"url":"http://b","thp":"y"}]}`
+		thpA  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+		thpB  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+		on    = `{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"` + thpA + `"},{"url":"http://b","thp":"` + thpB + `"}]}`
 		certs = "<!--#step-certs\n{\"web\": {\"provisioner\": \"p\", \"names\": [\"a\"]}}\n-->"
 	)
 	cases := []struct {
@@ -40,9 +48,17 @@ func TestHandler(t *testing.T) {
 		{"not JSON", block("root: true"), "true", "10.0.0.5:900", http.StatusNotFound, ""},
 		{"root missing", block(`{"threshold":2}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
 		{"no Tang servers", block(`{"root":true}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
-		{"too few Tang servers", block(`{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"x"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"too few Tang servers", block(`{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
 		{"no thumbprint", block(`{"root":true,"threshold":1,"tang":[{"url":"http://a"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
-		{"same server twice", block(`{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"x"},{"url":"http://a","thp":"x"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"same server twice", block(`{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"` + thpA + `"},{"url":"http://a","thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"same key at two URLs", block(`{"root":true,"threshold":2,"tang":[{"url":"http://a","thp":"` + thpA + `"},{"url":"http://a/","thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"no threshold", block(`{"root":true,"tang":[{"url":"http://a","thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"no URL", block(`{"root":true,"threshold":1,"tang":[{"thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"not a URL", block(`{"root":true,"threshold":1,"tang":[{"url":"a:80","thp":"` + thpA + `"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"not a thumbprint", block(`{"root":true,"threshold":1,"tang":[{"url":"http://a","thp":"<thumbprint>"}]}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"root null", block(`{"root":null}`), "true", "10.0.0.5:900", http.StatusNotFound, ""},
+		{"comment after it", block(on) + "\n<!-- by hand --> a --> b", "true", "10.0.0.5:900", http.StatusOK, on},
+		{"after user-data", "<!--#user-data\n#cloud-config\n-->\n" + block(on), "true", "10.0.0.5:900", http.StatusOK, on},
 		{"no header", block(on), "", "10.0.0.5:900", http.StatusForbidden, ""},
 		{"unprivileged port", block(on), "true", "10.0.0.5:1024", http.StatusForbidden, ""},
 	}
@@ -60,7 +76,20 @@ func TestHandler(t *testing.T) {
 			assert.Equal(t, tc.want, rec.Code, rec.Body.String())
 			if tc.body != "" {
 				assert.JSONEq(t, tc.body, rec.Body.String())
+				assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+				assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 			}
 		})
 	}
+}
+
+// A guest gives up on a 4xx and retries a 5xx.
+func TestHandlerNotReady(t *testing.T) {
+	h := NewHandler(fakeResolver(""), slog.New(slog.DiscardHandler), "tap102i0", 2)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/pve-imds/disk-encryption", nil)
+	req.RemoteAddr = "10.0.0.5:900"
+	req.Header.Set("Metadata", "true")
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }

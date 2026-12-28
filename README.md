@@ -150,7 +150,8 @@ serves the settings; acting on them is up to the guest.
 curl -H 'Metadata: true' --local-port 500-1000 http://169.254.169.254/pve-imds/disk-encryption
 ```
 
-A missing, repeated or incomplete block is a 404. The settings hold no secrets,
+A missing, repeated or incomplete block is a 404. A 503 means that `pve-imds` has
+not read the VM's configuration yet, so try again. The settings hold no secrets,
 but whoever can edit the Notes chooses the Tang servers.
 
 ## How it works
