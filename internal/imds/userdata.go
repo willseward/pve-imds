@@ -11,6 +11,7 @@ const userDataOpenTag = "<!--#user-data"
 const networkConfigOpenTag = "<!--#network-config"
 const blockPrefix = "<!--#"
 const stepCertsOpenTag = "<!--#step-certs"
+const diskEncryptionOpenTag = "<!--#disk-encryption"
 const userDataCloseTag = "-->"
 
 // findBlockEnd finds the position of the closing --> for the current block.
@@ -133,4 +134,70 @@ func ParseStepCerts(description string) (map[string]StepCert, error) {
 		return nil, fmt.Errorf("step-certs block: %w", err)
 	}
 	return certs, nil
+}
+
+// TangPin is one Tang server a VM may bind its disk to.
+type TangPin struct {
+	// URL is the server's base URL.
+	URL string `json:"url"`
+	// Thumbprint is the thumbprint of the server's advertisement signing key.
+	Thumbprint string `json:"thp"`
+}
+
+// DiskEncryption says whether a VM should encrypt its root disk, and which Tang
+// servers unlock it.
+type DiskEncryption struct {
+	Root bool `json:"root"`
+	// Threshold is how many of the Tang servers are needed to unlock.
+	Threshold int       `json:"threshold,omitempty"`
+	Tang      []TangPin `json:"tang,omitempty"`
+}
+
+// ParseDiskEncryption extracts the one disk-encryption block in a VM's
+// description:
+//
+//	<!--#disk-encryption
+//	{"root": true, "threshold": 2, "tang": [{"url": "http://192.0.2.1:80", "thp": "..."}, ...]}
+//	-->
+//
+// "root" is required. When it is true, so are a threshold and at least that
+// many Tang servers, each with a thumbprint.
+func ParseDiskEncryption(description string) (*DiskEncryption, error) {
+	if strings.Count(description, diskEncryptionOpenTag) != 1 {
+		return nil, errors.New("description must contain exactly one disk-encryption block")
+	}
+	_, after, _ := strings.Cut(description, diskEncryptionOpenTag)
+	end := findBlockEnd(after)
+	if end < 0 {
+		return nil, errors.New("disk-encryption block is not closed")
+	}
+	var block struct {
+		DiskEncryption
+		Root *bool `json:"root"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(after[:end])), &block); err != nil {
+		return nil, fmt.Errorf("disk-encryption block: %w", err)
+	}
+	if block.Root == nil {
+		return nil, errors.New(`disk-encryption block: "root" is missing`)
+	}
+	d := block.DiskEncryption
+	d.Root = *block.Root
+	if !d.Root {
+		return &d, nil
+	}
+	if d.Threshold < 1 || len(d.Tang) < d.Threshold {
+		return nil, fmt.Errorf("disk-encryption block: threshold %d does not fit %d Tang servers", d.Threshold, len(d.Tang))
+	}
+	seen := make(map[string]bool, len(d.Tang))
+	for _, pin := range d.Tang {
+		if pin.URL == "" || pin.Thumbprint == "" {
+			return nil, errors.New("disk-encryption block: every Tang server needs a url and a thp")
+		}
+		if seen[pin.URL] {
+			return nil, fmt.Errorf("disk-encryption block: Tang server %s is listed twice", pin.URL)
+		}
+		seen[pin.URL] = true
+	}
+	return &d, nil
 }

@@ -130,6 +130,29 @@ When decoded, a token contains these claims:
 
 A relying party can verify the signature of this token using the JWKS endpoint at `http://169.254.169.254/.well-known/jwks.json`. Rather than managing its own signing keys, `pve-imds` uses Proxmox's PKI. Tokens are signed using the node's private key, and the public keys of all nodes in the cluster are made available via the JWKS endpoint.
 
+## Disk encryption settings
+
+A VM's *Notes* can say whether it should encrypt its root disk, and which
+[Tang](https://github.com/latchset/tang) servers unlock it. `pve-imds` only
+serves the settings; acting on them is up to the guest.
+
+```
+<!--#disk-encryption
+{"root": true, "threshold": 2, "tang": [
+  {"url": "http://192.0.2.1:80", "thp": "<signing key thumbprint>"},
+  {"url": "http://192.0.2.2:80", "thp": "<signing key thumbprint>"}
+]}
+-->
+```
+
+```
+# From inside the VM, as root:
+curl -H 'Metadata: true' --local-port 500-1000 http://169.254.169.254/pve-imds/disk-encryption
+```
+
+A missing, repeated or incomplete block is a 404. The settings hold no secrets,
+but whoever can edit the Notes chooses the Tang servers.
+
 ## How it works
 
 I think the EC2 IMDS approach (now shared by other hypervisors and clouds) is extremely elegant. A VM can make a request to `http://169.254.169.254` and retrieve information about itself, like looking in a mirror. The VM doesn't even need a valid DHCP lease because `169.254.169.254` is a [link-local IP address](https://en.wikipedia.org/wiki/Link-local_address) and the packets (at least in the case of `pve-imds`) never leave the hypervisor.
