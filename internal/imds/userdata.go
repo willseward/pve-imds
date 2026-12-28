@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -15,6 +16,7 @@ const blockPrefix = "<!--#"
 const stepCertsOpenTag = "<!--#step-certs"
 const sha1Size = 20
 const diskEncryptionOpenTag = "<!--#disk-encryption"
+const dataDisksOpenTag = "<!--#data-disks"
 const userDataCloseTag = "-->"
 
 // findBlockEnd finds the position of the closing --> for the current block.
@@ -167,19 +169,15 @@ type DiskEncryption struct {
 // many different Tang servers, each with a thumbprint. The block ends at the
 // first "-->", so other comments may follow it.
 func ParseDiskEncryption(description string) (*DiskEncryption, error) {
-	if strings.Count(description, diskEncryptionOpenTag) != 1 {
-		return nil, errors.New("description must contain exactly one disk-encryption block")
-	}
-	_, after, _ := strings.Cut(description, diskEncryptionOpenTag)
-	body, _, closed := strings.Cut(after, userDataCloseTag)
-	if !closed {
-		return nil, errors.New("disk-encryption block is not closed")
+	body, err := onlyBlock(description, diskEncryptionOpenTag)
+	if err != nil {
+		return nil, fmt.Errorf("disk-encryption block: %w", err)
 	}
 	var block struct {
 		DiskEncryption
 		Root *bool `json:"root"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &block); err != nil {
+	if err := json.Unmarshal([]byte(body), &block); err != nil {
 		return nil, fmt.Errorf("disk-encryption block: %w", err)
 	}
 	if block.Root == nil {
@@ -208,6 +206,68 @@ func ParseDiskEncryption(description string) (*DiskEncryption, error) {
 			return nil, fmt.Errorf("disk-encryption block: Tang server %s is listed twice", pin.URL)
 		}
 		seen[pin.URL], seen[pin.Thumbprint] = true, true
+	}
+	return &d, nil
+}
+
+// onlyBlock returns the content of the one block with this opening tag. It ends
+// at the first "-->".
+func onlyBlock(description, openTag string) (string, error) {
+	if strings.Count(description, openTag) != 1 {
+		return "", errors.New("description must contain exactly one")
+	}
+	_, after, _ := strings.Cut(description, openTag)
+	body, _, closed := strings.Cut(after, userDataCloseTag)
+	if !closed {
+		return "", errors.New("not closed")
+	}
+	return strings.TrimSpace(body), nil
+}
+
+// DataDisk is an encrypted data disk that the guest sets up and mounts.
+type DataDisk struct {
+	// Serial is the disk's serial number, as set on the virtual device.
+	Serial string `json:"serial"`
+	// Mount is where the guest mounts the filesystem.
+	Mount string `json:"mount"`
+}
+
+// DataDisks lists a VM's encrypted data disks.
+type DataDisks struct {
+	Disks []DataDisk `json:"disks"`
+}
+
+// ParseDataDisks extracts the one data-disks block in a VM's description:
+//
+//	<!--#data-disks
+//	{"disks": [{"serial": "db-101", "mount": "/var/lib/db"}]}
+//	-->
+//
+// Serials and mount points must be unique, and mount points absolute.
+func ParseDataDisks(description string) (*DataDisks, error) {
+	body, err := onlyBlock(description, dataDisksOpenTag)
+	if err != nil {
+		return nil, fmt.Errorf("data-disks block: %w", err)
+	}
+	var d DataDisks
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		return nil, fmt.Errorf("data-disks block: %w", err)
+	}
+	if len(d.Disks) == 0 {
+		return nil, errors.New("data-disks block: no disks")
+	}
+	seen := make(map[string]bool, 2*len(d.Disks))
+	for _, disk := range d.Disks {
+		if disk.Serial == "" {
+			return nil, errors.New("data-disks block: every disk needs a serial")
+		}
+		if !path.IsAbs(disk.Mount) || path.Clean(disk.Mount) != disk.Mount || disk.Mount == "/" {
+			return nil, fmt.Errorf("data-disks block: %q is not a mount point", disk.Mount)
+		}
+		if seen[disk.Serial] || seen[disk.Mount] {
+			return nil, fmt.Errorf("data-disks block: %s at %s is listed twice", disk.Serial, disk.Mount)
+		}
+		seen[disk.Serial], seen[disk.Mount] = true, true
 	}
 	return &d, nil
 }

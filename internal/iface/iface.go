@@ -139,6 +139,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		mux.HandleFunc(steptoken.ListPattern, steptoken.NewListHandler(r.resolver, log, r.name, r.ifindex))
 	}
 	mux.HandleFunc(diskencryption.Pattern, diskencryption.NewHandler(r.resolver, log, r.name, r.ifindex))
+	mux.HandleFunc(diskencryption.DataDisksPattern, diskencryption.NewDataDisksHandler(r.resolver, log, r.name, r.ifindex))
 	mux.Handle("/", base)
 
 	// handlerLabel is a promhttp option that reads the matched mux pattern from

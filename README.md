@@ -154,6 +154,20 @@ A missing, repeated or incomplete block is a 404. A 503 means that `pve-imds` ha
 not read the VM's configuration yet, so try again. The settings hold no secrets,
 but whoever can edit the Notes chooses the Tang servers.
 
+## Data disks
+
+The *Notes* can also list data disks that the guest should encrypt, unlock and
+mount. As above, `pve-imds` only serves the list.
+
+```
+<!--#data-disks
+{"disks": [{"serial": "db-101", "mount": "/var/lib/db"}]}
+-->
+```
+
+`GET /pve-imds/data-disks` returns it, under the same rules as
+`/pve-imds/disk-encryption`. Set the same serial on the virtual disk (`serial=`).
+
 ## How it works
 
 I think the EC2 IMDS approach (now shared by other hypervisors and clouds) is extremely elegant. A VM can make a request to `http://169.254.169.254` and retrieve information about itself, like looking in a mirror. The VM doesn't even need a valid DHCP lease because `169.254.169.254` is a [link-local IP address](https://en.wikipedia.org/wiki/Link-local_address) and the packets (at least in the case of `pve-imds`) never leave the hypervisor.

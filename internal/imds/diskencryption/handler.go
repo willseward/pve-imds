@@ -1,4 +1,5 @@
-// Package diskencryption tells a VM whether to encrypt its root disk.
+// Package diskencryption tells a VM whether to encrypt its root disk, and which
+// encrypted data disks to set up.
 package diskencryption
 
 import (
@@ -10,8 +11,11 @@ import (
 	"github.com/wyattanderson/pve-imds/internal/imds"
 )
 
-// Pattern is the mux pattern the handler expects.
-const Pattern = "GET /pve-imds/disk-encryption"
+// The mux patterns that the handlers expect.
+const (
+	Pattern          = "GET /pve-imds/disk-encryption"
+	DataDisksPattern = "GET /pve-imds/data-disks"
+)
 
 // NewHandler returns the handler for [Pattern] on one tap interface. It serves
 // the disk-encryption block of the VM's description. A missing or invalid block
@@ -20,9 +24,19 @@ const Pattern = "GET /pve-imds/disk-encryption"
 //
 // A request must pass [imds.CheckPrivileged].
 func NewHandler(resolver imds.Resolver, log *slog.Logger, name string, ifindex int32) http.HandlerFunc {
+	return newHandler(resolver, log.With("settings", "disk-encryption"), name, ifindex, imds.ParseDiskEncryption)
+}
+
+// NewDataDisksHandler is like [NewHandler], for [DataDisksPattern] and the
+// data-disks block.
+func NewDataDisksHandler(resolver imds.Resolver, log *slog.Logger, name string, ifindex int32) http.HandlerFunc {
+	return newHandler(resolver, log.With("settings", "data-disks"), name, ifindex, imds.ParseDataDisks)
+}
+
+func newHandler[T any](resolver imds.Resolver, log *slog.Logger, name string, ifindex int32, parse func(string) (*T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		refuse := func(status int, reason string) {
-			log.Warn("disk encryption settings refused", "remote_addr", r.RemoteAddr, "reason", reason)
+			log.Warn("disk settings refused", "remote_addr", r.RemoteAddr, "reason", reason)
 			http.Error(w, reason, status)
 		}
 
@@ -35,15 +49,14 @@ func NewHandler(resolver imds.Resolver, log *slog.Logger, name string, ifindex i
 			refuse(http.StatusServiceUnavailable, fmt.Sprintf("identity lookup failed: %v", err))
 			return
 		}
-		settings, err := imds.ParseDiskEncryption(rec.Config.Description)
+		settings, err := parse(rec.Config.Description)
 		if err != nil {
 			// Normal for a VM without the block.
-			log.Info("no disk encryption settings", "vmid", rec.VMID, "reason", err)
+			log.Info("no disk settings", "vmid", rec.VMID, "reason", err)
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		log.Info("disk encryption settings served", "vmid", rec.VMID, "root", settings.Root,
-			"threshold", settings.Threshold, "tang", len(settings.Tang))
+		log.Info("disk settings served", "vmid", rec.VMID, "value", *settings)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(settings) //nolint:errcheck,gosec

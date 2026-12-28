@@ -93,3 +93,44 @@ func TestHandlerNotReady(t *testing.T) {
 	h(rec, req)
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
+
+func TestDataDisksHandler(t *testing.T) {
+	const two = `{"disks":[{"serial":"db-101","mount":"/var/lib/db"},{"serial":"files-101","mount":"/var/lib/files"}]}`
+	disks := func(body string) string { return "<!--#data-disks\n" + body + "\n-->" }
+	cases := []struct {
+		name, desc string
+		want       int
+		body       string
+	}{
+		{"two disks", block(`{"root":false}`) + "\n" + disks(two), http.StatusOK, two},
+		{"no block", block(`{"root":false}`), http.StatusNotFound, ""},
+		{"two blocks", disks(two) + disks(two), http.StatusNotFound, ""},
+		{"no disks", disks(`{"disks":[]}`), http.StatusNotFound, ""},
+		{"no serial", disks(`{"disks":[{"mount":"/var/lib/db"}]}`), http.StatusNotFound, ""},
+		{"no mount", disks(`{"disks":[{"serial":"a"}]}`), http.StatusNotFound, ""},
+		{"relative mount", disks(`{"disks":[{"serial":"a","mount":"var"}]}`), http.StatusNotFound, ""},
+		{"unclean mount", disks(`{"disks":[{"serial":"a","mount":"/var/../etc"}]}`), http.StatusNotFound, ""},
+		{"root mount", disks(`{"disks":[{"serial":"a","mount":"/"}]}`), http.StatusNotFound, ""},
+		{"same serial", disks(`{"disks":[{"serial":"a","mount":"/a"},{"serial":"a","mount":"/b"}]}`), http.StatusNotFound, ""},
+		{"same mount", disks(`{"disks":[{"serial":"a","mount":"/a"},{"serial":"b","mount":"/a"}]}`), http.StatusNotFound, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc(DataDisksPattern, NewDataDisksHandler(fakeResolver(tc.desc), slog.New(slog.DiscardHandler), "tap101i0", 1))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/pve-imds/data-disks", nil)
+			req.RemoteAddr = "10.0.0.5:900"
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusForbidden, rec.Code, "without the header")
+
+			req.Header.Set("Metadata", "true")
+			rec = httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			assert.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.body != "" {
+				assert.JSONEq(t, tc.body, rec.Body.String())
+			}
+		})
+	}
+}
